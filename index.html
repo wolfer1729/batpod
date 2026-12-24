@@ -5,42 +5,45 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Batpod</title>
 <meta name="description" content="Shows a compass, and optionally the time, on a Royal Enfield Tripper Pod over Bluetooth from Chrome on Android.">
-<meta name="theme-color" content="#0b1f26">
+<meta name="theme-color" content="#141516" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#e4e6e8" media="(prefers-color-scheme: light)">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <style>
 :root{color-scheme:light dark;
-  --bg:light-dark(#eef3f4,#0b1f26);--panel:light-dark(#ffffff,#123039);--ink:light-dark(#0d191d,#e9f1f3);
-  --muted:light-dark(#4a5d63,#9fb6bc);--line:light-dark(#cfdcdf,#24505c);--accent:light-dark(#c8391a,#ff6a3d);
-  --on:light-dark(#1f7a4a,#5fd38f);--warn:light-dark(#8a4b00,#ffb35c)}
+  --bg:light-dark(#e4e6e8,#141516);--panel:light-dark(#f4f5f6,#1f2123);--ink:light-dark(#141516,#e6e8ea);
+  --muted:light-dark(#53585d,#9a9fa4);--line:light-dark(#c4c8cc,#36393c);
+  --accent:light-dark(#2b2e31,#d4d7da);--on-accent:light-dark(#f4f5f6,#141516);--warn-bg:light-dark(#d3d6d9,#2b2d30)}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip;
   padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
 main{max-width:560px;margin:0 auto;padding:0 16px 32px}
 header{max-width:560px;margin:0 auto;padding:16px;display:flex;align-items:center;justify-content:space-between;gap:12px}
-h1{font-size:24px;line-height:1.1;margin:0}
+h1{font-size:24px;line-height:1.1;margin:0;display:flex;align-items:center;gap:10px}
+h1 img{border-radius:9px;flex:none}
 h2{font-size:18px;margin:0 0 4px}
 .pill{font-size:14px;padding:6px 12px;border-radius:99px;border:1px solid var(--line);color:var(--muted);white-space:nowrap}
-.pill.on{color:var(--on);border-color:currentColor}.pill.busy{color:var(--warn);border-color:currentColor}
+.pill.on{background:var(--ink);color:var(--bg);border-color:var(--ink);font-weight:600}
+.pill.busy{color:var(--ink);border-style:dashed;border-color:var(--ink)}
 .dial{display:block;width:min(86vw,340px);aspect-ratio:1;margin:4px auto 0}
-.bezel{fill:#081519;stroke:#2c5966;stroke-width:4}
-.tick{stroke:#6f8f98;stroke-width:2}.tick.big{stroke:#e9f1f3;stroke-width:3}
-.card text{fill:#9fb6bc;font:600 15px system-ui,sans-serif;text-anchor:middle;dominant-baseline:central}
-.card .n{fill:#ff6a3d;font-size:20px}
-.lubber{fill:#ff6a3d}
-.dir{fill:#f4f8f9;font:700 64px system-ui,sans-serif;text-anchor:middle;dominant-baseline:central;font-variant-numeric:tabular-nums}
-.deg{fill:#9fb6bc;font:500 16px system-ui,sans-serif;text-anchor:middle}
-.time{fill:#f4f8f9;font:600 24px system-ui,sans-serif;text-anchor:middle;font-variant-numeric:tabular-nums}
+.bezel{fill:url(#steel);stroke:#4a4e52;stroke-width:4}
+.tick{stroke:#6f757a;stroke-width:2}.tick.big{stroke:#e2e5e8;stroke-width:3}
+.card text{fill:#9a9fa4;font:600 15px system-ui,sans-serif;text-anchor:middle;dominant-baseline:central}
+.card .n{fill:#ffffff;font-size:21px;font-weight:800}
+.lubber{fill:#e2e5e8}
+.dir{fill:#f4f5f6;font:700 64px system-ui,sans-serif;text-anchor:middle;dominant-baseline:central;font-variant-numeric:tabular-nums}
+.deg{fill:#9a9fa4;font:500 16px system-ui,sans-serif;text-anchor:middle}
+.time{fill:#f4f5f6;font:600 24px system-ui,sans-serif;text-anchor:middle;font-variant-numeric:tabular-nums}
 .caption{text-align:center;color:var(--muted);font-size:14px;margin:8px 0 0}
 .src{text-align:center;margin:4px 0 16px;font-size:15px}
 button{font:inherit;min-height:48px;padding:0 18px;border-radius:12px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
 button:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
 button:disabled{opacity:.5;cursor:default}
-.primary{width:100%;background:var(--accent);border-color:var(--accent);color:#fff;font-weight:700;font-size:18px;min-height:56px}
+.primary{width:100%;background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:700;font-size:18px;min-height:56px}
 .primary.stop{background:var(--panel);color:var(--ink);border-color:var(--line)}
 .hint{color:var(--muted);font-size:15px;margin:8px 0 0;text-align:center}
-.warn{background:light-dark(#fff1dd,#3a2a12);color:var(--warn);border-radius:12px;padding:12px 14px;margin:12px 0 0;font-size:15px}
+.warn{background:var(--warn-bg);color:var(--ink);border-inline-start:4px solid var(--ink);border-radius:12px;padding:12px 14px;margin:12px 0 0;font-size:15px}
 form.pin{background:var(--panel);border:2px solid var(--accent);border-radius:14px;padding:14px;margin:14px 0 0}
 form.pin label{display:block;font-weight:600;margin-bottom:8px}
 .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
@@ -71,11 +74,17 @@ pre{background:var(--panel);border:1px solid var(--line);border-radius:12px;padd
 </head>
 <body>
 <header>
-  <h1>Batpod</h1>
+  <h1><img src="icons/icon-192.png" alt="" width="36" height="36">Batpod</h1>
   <span id="status" class="pill" role="status">Not connected</span>
 </header>
 <main>
   <svg id="dial" class="dial" viewBox="-160 -160 320 320" role="img" aria-label="Compass preview">
+    <defs>
+      <radialGradient id="steel" cx="0.5" cy="0.3" r="0.75">
+        <stop offset="0" stop-color="#3e4246"/>
+        <stop offset="1" stop-color="#0e0f10"/>
+      </radialGradient>
+    </defs>
     <circle r="155" class="bezel"/>
     <g id="card" class="card"></g>
     <path class="lubber" d="M0,-146 L-10,-126 L10,-126 Z"/>
