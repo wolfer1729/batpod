@@ -44,6 +44,7 @@ button:disabled{opacity:.5;cursor:default}
 .primary.stop{background:var(--panel);color:var(--ink);border-color:var(--line)}
 .hint{color:var(--muted);font-size:15px;margin:8px 0 0;text-align:center}
 .warn{background:var(--warn-bg);color:var(--ink);border-inline-start:4px solid var(--ink);border-radius:12px;padding:12px 14px;margin:12px 0 0;font-size:15px}
+.warn a{color:inherit;font-weight:700}
 form.pin{background:var(--panel);border:2px solid var(--accent);border-radius:14px;padding:14px;margin:14px 0 0}
 form.pin label{display:block;font-weight:600;margin-bottom:8px}
 .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
@@ -98,6 +99,7 @@ pre{background:var(--panel);border:1px solid var(--line);border-radius:12px;padd
   <button id="connectBtn" class="primary">Connect to Tripper</button>
   <p id="hint" class="hint">Turn the ignition on, then tap Connect within 30 seconds and choose RE_DISP.</p>
   <div id="warn" class="warn" hidden></div>
+  <p id="getApp" class="warn" hidden>This web version can't finish the Tripper's handshake: the Tripper sends replies to the phone, and a web page can't receive them. Install the <a href="https://github.com/wolfer1729/batpod/releases/latest/download/batpod.apk">Batpod Android app</a> instead.</p>
 
   <form id="pinForm" class="pin" hidden>
     <label for="pin">Type the PIN shown on the Tripper</label>
@@ -152,8 +154,10 @@ pre{background:var(--panel);border:1px solid var(--line);border-radius:12px;padd
 
     <fieldset>
       <legend>Pairing</legend>
-      <label class="check"><input type="checkbox" id="allDevices"> Show every Bluetooth device when connecting</label>
-      <p class="note">Turn this on if your Tripper does not appear as RE_DISP.</p>
+      <div id="allDevicesRow">
+        <label class="check"><input type="checkbox" id="allDevices"> Show every Bluetooth device when connecting</label>
+        <p class="note">Turn this on if your Tripper does not appear as RE_DISP.</p>
+      </div>
       <div class="row" style="margin-top:10px">
         <button id="repairBtn" type="button">Pair again with a new PIN</button>
       </div>

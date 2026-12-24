@@ -4,6 +4,9 @@ import { orientationHeading, smoothAngle, pickHeading } from './heading.js';
 const $ = (id) => document.getElementById(id);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Inside the Android app, Bluetooth and sensors are done natively and this page is only the screen.
+const NATIVE = window.BatpodNative || null;
+
 const COMPASS_MS = 50000;   // "Swap to clock": compass for 50 s...
 const CLOCK_MS = 10000;     // ...then the Tripper's own clock for 10 s
 const REFRESH_MS = 1500;    // the compass screen must be re-sent well inside the Pod's ~5 s watchdog
@@ -31,9 +34,9 @@ const TIME_NOTES = {
 // ---------- log ----------
 
 const logLines = [];
-function log(msg) {
+function log(msg, stamped = false) {
   const ts = new Date().toTimeString().slice(0, 8);
-  logLines.push(`${ts}  ${msg}`);
+  logLines.push(stamped ? msg : `${ts}  ${msg}`);
   if (logLines.length > 400) logLines.shift();
   const el = $('log');
   el.textContent = logLines.join('\n');
@@ -158,6 +161,7 @@ const L = {
 
 const STATUS = {
   idle: ['Not connected', ''],
+  scanning: ['Looking for the Tripper…', 'busy'],
   connecting: ['Connecting…', 'busy'],
   pin: ['Enter the PIN', 'busy'],
   on: ['Connected', 'on'],
@@ -167,7 +171,7 @@ const STATUS = {
 
 function setState(s) {
   L.state = s;
-  const [text, cls] = STATUS[s];
+  const [text, cls] = STATUS[s] || STATUS.idle;
   const pill = $('status');
   pill.textContent = s === 'on' ? (L.phase === 'compass' ? (H.sector >= 0 ? 'Showing compass' : 'Connected · waiting for heading') : 'Showing clock') : text;
   pill.className = 'pill ' + cls;
@@ -175,9 +179,15 @@ function setState(s) {
   btn.disabled = s === 'connecting' || s === 'stopping' || !supportOk;
   btn.textContent = s === 'idle' || s === 'connecting' ? (s === 'connecting' ? 'Connecting…' : 'Connect to Tripper') : 'Stop';
   btn.classList.toggle('stop', s !== 'idle' && s !== 'connecting');
-  $('hint').textContent = s === 'idle'
-    ? 'Turn the ignition on, then tap Connect within 30 seconds and choose RE_DISP.'
-    : 'Keep this app open with the screen on. If you switch apps, Chrome pauses it and the Tripper goes back to its clock.';
+  if (NATIVE) {
+    $('hint').textContent = s === 'idle'
+      ? 'Close the Royal Enfield app, turn the ignition on, then tap Connect within 30 seconds.'
+      : 'Batpod keeps running with the screen off. Tap Stop to give the Tripper its clock back.';
+  } else {
+    $('hint').textContent = s === 'idle'
+      ? 'Turn the ignition on, then tap Connect within 30 seconds and choose RE_DISP.'
+      : 'Keep this app open with the screen on. If you switch apps, Chrome pauses it and the Tripper goes back to its clock.';
+  }
   $('pinForm').hidden = s !== 'pin';
 }
 
@@ -509,7 +519,11 @@ function bindSettings() {
   for (const id of ['allDevices', 'logPackets']) {
     const c = $(id);
     c.checked = !!S[id];
-    c.addEventListener('change', () => { S[id] = c.checked; save(); });
+    c.addEventListener('change', () => {
+      S[id] = c.checked;
+      save();
+      if (NATIVE) NATIVE.setSettings(JSON.stringify(S));
+    });
   }
   $('timeNote').textContent = TIME_NOTES[S.time] || '';
 }
@@ -520,6 +534,11 @@ function onSettingChange(name) {
     L.phaseUntil = Date.now() + COMPASS_MS;
     log('Time on the Tripper: ' + document.querySelector('input[name="time"]:checked + span').textContent);
   }
+  if (NATIVE) {
+    NATIVE.setSettings(JSON.stringify(S));
+    drawSoon();
+    return;
+  }
   if (name === 'clock' && L.state === 'on') quiet(send(clockPacket(), 'set time'));
   if (name === 'source') updateHeading();
   L.wantScreen = true;
@@ -527,6 +546,11 @@ function onSettingChange(name) {
 }
 
 $('connectBtn').addEventListener('click', () => {
+  if (NATIVE) {
+    if (L.state === 'idle') NATIVE.connect();
+    else NATIVE.stop();
+    return;
+  }
   if (L.state === 'idle') connect();
   else stop();
 });
@@ -534,10 +558,16 @@ $('connectBtn').addEventListener('click', () => {
 $('pinForm').addEventListener('submit', (e) => {
   e.preventDefault();
   const pin = $('pin').value.trim();
-  if (pin) submitPin(pin);
+  if (!pin) return;
+  if (NATIVE) NATIVE.submitPin(pin);
+  else submitPin(pin);
 });
 
 $('repairBtn').addEventListener('click', async () => {
+  if (NATIVE) {
+    NATIVE.forgetPairing();
+    return;
+  }
   setPaired(false);
   log('Pairing forgotten. The next connection asks the Tripper for a new PIN.');
   if (L.state === 'on' && L.ch) {
@@ -552,7 +582,8 @@ $('repairBtn').addEventListener('click', async () => {
 
 $('copyLog').addEventListener('click', async () => {
   try {
-    await navigator.clipboard.writeText(logLines.join('\n'));
+    if (NATIVE) NATIVE.copyText(logLines.join('\n'));
+    else await navigator.clipboard.writeText(logLines.join('\n'));
     $('copyLog').textContent = 'Copied';
   } catch {
     $('copyLog').textContent = 'Copy failed';
@@ -560,16 +591,46 @@ $('copyLog').addEventListener('click', async () => {
   setTimeout(() => { $('copyLog').textContent = 'Copy log'; }, 1500);
 });
 
+// Native app: Core sends its state about 4 times a second and every log line.
+function applyNative(u) {
+  if (u.state === 'pin' && L.state !== 'pin') {
+    $('pin').value = '';
+    setTimeout(() => $('pin').focus(), 0);
+  }
+  H.deg = u.deg;
+  H.src = u.src || '';
+  H.speed = u.speed;
+  H.gpsErr = u.gpsErr || '';
+  H.fixAt = u.fix ? 1 : 0;
+  H.phone = u.phoneSeen ? 1 : null;
+  H.sector = u.sector;
+  L.phase = u.phase;
+  setState(u.state);
+  if (u.btOff && u.state === 'idle') showWarn('Bluetooth is off. Turn it on, then tap Connect.');
+  else hideWarn();
+  drawSoon();
+}
+
 buildDial();
 bindSettings();
 setState('idle');
-checkSupport();
-startSensors();
-draw();
-setInterval(tick, 250);
 setInterval(drawSoon, 15000); // keep the preview clock current
-log('Ready. Paired before: ' + (isPaired() ? 'yes' : 'no') + '.');
 
-if ('serviceWorker' in navigator && window.isSecureContext) {
-  navigator.serviceWorker.register('sw.js').catch((e) => log('Offline mode unavailable: ' + e.message));
+if (NATIVE) {
+  $('allDevicesRow').hidden = true;
+  window.batpodLog = (line) => log(line, true);
+  window.batpodUpdate = applyNative;
+  try { JSON.parse(NATIVE.logHistory()).forEach((line) => log(line, true)); } catch { /* none yet */ }
+  NATIVE.setSettings(JSON.stringify(S));
+  try { applyNative(JSON.parse(NATIVE.snapshot())); } catch { draw(); }
+} else {
+  $('getApp').hidden = false;
+  checkSupport();
+  startSensors();
+  draw();
+  setInterval(tick, 250);
+  log('Ready. Paired before: ' + (isPaired() ? 'yes' : 'no') + '.');
+  if ('serviceWorker' in navigator && window.isSecureContext) {
+    navigator.serviceWorker.register('sw.js').catch((e) => log('Offline mode unavailable: ' + e.message));
+  }
 }
