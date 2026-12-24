@@ -20,10 +20,12 @@ import android.bluetooth.le.ScanResult;
 import android.bluetooth.le.ScanSettings;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.location.Location;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.telephony.TelephonyManager;
 import android.util.Log;
 
 import org.json.JSONArray;
@@ -34,6 +36,7 @@ import java.util.ArrayDeque;
 import java.util.Calendar;
 import java.util.Collections;
 import java.util.Date;
+import java.util.List;
 import java.util.Locale;
 
 /**
@@ -87,7 +90,8 @@ final class Core implements HeadingSource.Callback {
 
     // Settings, sent by the page
     private String time = "off", source = "auto", clock = "24", night = "auto";
-    private boolean logPackets;
+    private String podStyle = "compass", navBottom = "eta", drive = "auto";
+    private boolean navOn = true, logPackets;
 
     // Link
     private St state = St.IDLE;
@@ -115,6 +119,16 @@ final class Core implements HeadingSource.Callback {
     private long lastScreen;
     private int lastMinute = -1;
     private boolean wantScreen;
+    private int arrowSector = -1;
+    private String podDesc = "";
+
+    // Google Maps directions (from NavListener)
+    private NavParser.Nav nav;
+    private boolean navActive, navAccess;
+    private String country;
+
+    // "Arrow to home"
+    private double homeLat = Double.NaN, homeLon = Double.NaN;
 
     private final ArrayDeque<String> logBuf = new ArrayDeque<>();
     private String lastUpdate = "";
@@ -125,6 +139,13 @@ final class Core implements HeadingSource.Callback {
         this.bm = (BluetoothManager) ctx.getSystemService(Context.BLUETOOTH_SERVICE);
         String saved = prefs.getString("settings", null);
         if (saved != null) applySettings(saved, false);
+        try {
+            homeLat = Double.parseDouble(prefs.getString("homeLat", "NaN"));
+            homeLon = Double.parseDouble(prefs.getString("homeLon", "NaN"));
+        } catch (NumberFormatException ignored) {
+            // no home yet
+        }
+        navAccess = NavListener.allowed(ctx);
         main.post(tick);
     }
 
@@ -136,8 +157,14 @@ final class Core implements HeadingSource.Callback {
 
     void setUiVisible(boolean visible) {
         uiVisible = visible;
-        if (visible) heading.start(ctx);
-        else if (state == St.IDLE) heading.stop();
+        if (visible) {
+            heading.start(ctx);
+            heading.recheck(ctx); // precise location may have been allowed in Settings meanwhile
+            navAccess = NavListener.allowed(ctx);
+            pushUpdate(true);
+        } else if (state == St.IDLE) {
+            heading.stop();
+        }
     }
 
     void permissionsChanged() {
@@ -161,14 +188,20 @@ final class Core implements HeadingSource.Callback {
     private void applySettings(String json, boolean live) {
         try {
             JSONObject o = new JSONObject(json);
-            String oldTime = time, oldClock = clock;
+            String oldTime = time, oldClock = clock, oldStyle = podStyle;
             time = o.optString("time", time);
             source = o.optString("source", source);
             clock = o.optString("clock", clock);
             night = o.optString("night", night);
+            podStyle = o.optString("pod", podStyle);
+            navOn = o.optBoolean("nav", navOn);
+            navBottom = o.optString("navBottom", navBottom);
+            drive = o.optString("drive", drive);
             logPackets = o.optBoolean("logPackets", logPackets);
             prefs.edit().putString("settings", json).apply();
             if (!live) return;
+            if (!podStyle.equals(oldStyle)) arrowSector = -1;
+            if (!navOn && navActive) navEnded();
             if (!time.equals(oldTime)) phaseUntil = now() + COMPASS_MS;
             if (!clock.equals(oldClock) && state == St.ON) send(setTimeNow(), "set time");
             wantScreen = true;
@@ -475,7 +508,8 @@ final class Core implements HeadingSource.Callback {
         lastScreen = 0;
         wantScreen = true;
         setState(St.ON);
-        log(sector >= 0 ? "Connected. Sending the compass." : "Connected. The compass starts as soon as there is a heading.");
+        if (navShowing()) log("Connected. Showing Google Maps directions.");
+        else log(sector >= 0 ? "Connected. Sending the screen." : "Connected. The screen starts as soon as there is a heading.");
     }
 
     private void dropped(BluetoothGatt g, int status) {
@@ -638,7 +672,8 @@ final class Core implements HeadingSource.Callback {
     }
 
     private void screenTick(long now) {
-        if ("switch".equals(time)) {
+        boolean swap = "switch".equals(time) && "compass".equals(podStyle) && !navShowing();
+        if (swap) {
             if ("compass".equals(phase) && now >= phaseUntil && sector >= 0) {
                 phase = "drop";
                 phaseUntil = now + 12000;
@@ -656,30 +691,205 @@ final class Core implements HeadingSource.Callback {
             phase = "compass";
             wantScreen = true;
         }
+        if (!"compass".equals(phase) || !idle()) return;
 
-        if ("compass".equals(phase) && sector >= 0 && idle()) {
-            int minute = Calendar.getInstance().get(Calendar.MINUTE);
-            boolean timeChanged = time.startsWith("under") && minute != lastMinute;
-            if (wantScreen || timeChanged || now - lastScreen >= REFRESH_MS) {
-                wantScreen = false;
-                lastScreen = now;
-                lastMinute = minute;
-                send(compassNow(), "compass " + Protocol.DIR_NAMES[sector]);
-            }
-        }
+        Calendar c = Calendar.getInstance();
+        int minute = c.get(Calendar.MINUTE);
+        if (!(wantScreen || minute != lastMinute || now - lastScreen >= REFRESH_MS)) return;
+        Object[] screen = screenNow(c);
+        if (screen == null) return;
+        wantScreen = false;
+        lastScreen = now;
+        lastMinute = minute;
+        send((byte[]) screen[0], (String) screen[1]);
     }
 
-    private byte[] compassNow() {
-        Calendar c = Calendar.getInstance();
-        int h = c.get(Calendar.HOUR_OF_DAY);
+    private boolean navShowing() {
+        return navOn && navActive && nav != null;
+    }
+
+    private boolean headingFresh() {
+        return !heading.src.isEmpty() && !Double.isNaN(lastDeg);
+    }
+
+    /** The screen to send now and its name for the log, or null when there is nothing to show yet. */
+    private Object[] screenNow(Calendar c) {
+        int h = c.get(Calendar.HOUR_OF_DAY), mi = c.get(Calendar.MINUTE);
         boolean isNight = "night".equals(night) || ("auto".equals(night) && (h >= 18 || h < 6));
+        boolean h12 = "12".equals(clock);
+        int[] clockB = Protocol.clockBottom(h, mi, h12);
+
+        if (navShowing()) {
+            NavParser.Nav n = nav;
+            if (n.rerouting) {
+                podDesc = "Re-routing icon";
+                return new Object[]{Protocol.rerouting(isNight), "re-routing"};
+            }
+            int icon = n.icon >= 0 ? n.icon : Protocol.ICON_NONE;
+            int[] bottom = navBottom(n, c, h12);
+            podDesc = "Directions: " + Protocol.iconName(icon) + (n.distM >= 0 ? ", " + NavParser.distText(n.distM) : "");
+            return new Object[]{Protocol.nav(icon, Math.max(0, n.distM), Protocol.ICON_NONE, bottom,
+                    Protocol.distanceIntensity(n.distM, isNight)), "directions: " + Protocol.iconName(icon)};
+        }
+
+        if ("north".equals(podStyle) && headingFresh()) {
+            int deg = (int) Math.round(lastDeg) % 360;
+            arrowSector = Protocol.sectorWithHysteresis(360 - lastDeg, arrowSector);
+            int icon = Protocol.arrowFor(arrowSector, driveOnLeft());
+            podDesc = "North arrow: " + Protocol.iconName(icon) + ", heading " + deg;
+            return new Object[]{Protocol.nav(icon, deg, Protocol.ICON_NONE, clockB, isNight ? 1 : 0), "north arrow " + deg + "°"};
+        }
+
+        if ("home".equals(podStyle) && hasHome() && headingFresh()) {
+            Location here = heading.recent(15000);
+            if (here != null) {
+                float[] r = new float[2];
+                Location.distanceBetween(here.getLatitude(), here.getLongitude(), homeLat, homeLon, r);
+                int dist = Math.round(r[0]);
+                int icon;
+                if (dist <= 30) {
+                    icon = Protocol.ICON_DESTINATION;
+                } else {
+                    arrowSector = Protocol.sectorWithHysteresis(r[1] - lastDeg, arrowSector);
+                    icon = Protocol.arrowFor(arrowSector, driveOnLeft());
+                }
+                podDesc = "Home arrow: " + Protocol.iconName(icon) + ", " + NavParser.distText(dist);
+                return new Object[]{Protocol.nav(icon, dist, Protocol.ICON_NONE, clockB, Protocol.distanceIntensity(dist, isNight)),
+                        "home arrow " + NavParser.distText(dist)};
+            }
+        }
+
+        if (sector < 0) return null;
         int[] bottom = null;
         int b10 = 0;
         if (time.startsWith("under")) {
-            bottom = Protocol.clockBottom(h, c.get(Calendar.MINUTE), "12".equals(clock));
+            bottom = clockB;
             b10 = "under2".equals(time) ? 0x41 : 0;
         }
-        return Protocol.compass(sector, isNight, bottom, b10);
+        podDesc = "Compass " + Protocol.DIR_NAMES[sector] + ("compass".equals(podStyle) ? "" : " (waiting for "
+                + ("home".equals(podStyle) && !hasHome() ? "a home to be set" : "GPS") + ")");
+        return new Object[]{Protocol.compass(sector, isNight, bottom, b10), "compass " + Protocol.DIR_NAMES[sector]};
+    }
+
+    /** Bottom line while showing directions; falls back to the clock when Maps did not give the value. */
+    private int[] navBottom(NavParser.Nav n, Calendar c, boolean h12) {
+        switch (navBottom) {
+            case "left":
+                if (n.leftMin >= 0) return new int[]{Math.min(n.leftMin / 60, 99), n.leftMin % 60, 0};
+                break;
+            case "dist":
+                if (n.leftM >= 0) return Protocol.encodeDistance(n.leftM);
+                break;
+            case "eta":
+                if (n.etaH >= 0) return Protocol.clockBottom(n.etaH, n.etaMin, h12);
+                if (n.leftMin >= 0) {
+                    Calendar e = (Calendar) c.clone();
+                    e.add(Calendar.MINUTE, n.leftMin);
+                    return Protocol.clockBottom(e.get(Calendar.HOUR_OF_DAY), e.get(Calendar.MINUTE), h12);
+                }
+                break;
+            default:
+                break;
+        }
+        return Protocol.clockBottom(c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE), h12);
+    }
+
+    // ---------- Google Maps directions ----------
+
+    boolean navWanted() {
+        return navOn;
+    }
+
+    void navAccessChanged() {
+        main.post(() -> {
+            navAccess = NavListener.allowed(ctx);
+            pushUpdate(true);
+        });
+    }
+
+    void onNav(NavParser.Nav n, List<String[]> texts) {
+        boolean first = !navActive;
+        boolean newStep = nav == null || first || n.icon != nav.icon || n.rerouting != nav.rerouting
+                || !n.instruction.equals(nav.instruction);
+        if (nav == null || first || !n.sameScreen(nav)) wantScreen = true;
+        nav = n;
+        navActive = true;
+        if (first) {
+            log("Google Maps is navigating. " + (state == St.ON ? "Showing its directions on the Tripper."
+                    : "Connect to show them on the Tripper."));
+        }
+        if (newStep) {
+            log("Directions: " + n.describe() + (n.icon >= 0 ? " → " + Protocol.iconName(n.icon) : " → no arrow (words not understood)"));
+        }
+        if ((first || (newStep && n.icon < 0)) || logPackets) logTexts("Maps text", texts);
+        pushUpdate(true);
+    }
+
+    void navEnded() {
+        if (!navActive) return;
+        navActive = false;
+        arrowSector = -1;
+        wantScreen = true;
+        log("Google Maps navigation ended. Back to the " + ("compass".equals(podStyle) ? "compass." : "chosen screen."));
+        pushUpdate(true);
+    }
+
+    void mapsIgnored(List<String[]> texts) {
+        if (logPackets) logTexts("Google Maps notification not used", texts);
+    }
+
+    private void logTexts(String what, List<String[]> texts) {
+        StringBuilder sb = new StringBuilder(what).append(':');
+        for (String[] t : texts) {
+            if (sb.length() > 400) break;
+            sb.append(" [").append(t[0]).append("] ").append(NavParser.clean(t[1]));
+        }
+        log(sb.toString());
+    }
+
+    private static final String LEFT_TRAFFIC = " AG AI AU BB BD BM BN BS BT BW CY DM FJ FK GB GD GG GY HK IE IM IN JE JM JP KE"
+            + " KI KN KY LC LK LS MO MS MT MU MV MW MY MZ NA NP NR NZ PG PK PN SB SC SG SH SR SZ TC TH TL TO TT TV TZ UG VC VG"
+            + " VI WS ZA ZM ZW ";
+
+    /** Left-hand traffic changes which way roundabouts and U-turns are drawn. */
+    boolean driveOnLeft() {
+        if ("left".equals(drive)) return true;
+        if ("right".equals(drive)) return false;
+        if (country == null) {
+            String cc = "";
+            try {
+                TelephonyManager tm = (TelephonyManager) ctx.getSystemService(Context.TELEPHONY_SERVICE);
+                if (tm != null) cc = tm.getNetworkCountryIso();
+                if ((cc == null || cc.isEmpty()) && tm != null) cc = tm.getSimCountryIso();
+            } catch (Exception ignored) {
+                // no phone radio
+            }
+            if (cc == null || cc.isEmpty()) cc = Locale.getDefault().getCountry();
+            country = cc == null ? "" : cc.toUpperCase(Locale.ROOT);
+        }
+        return !country.isEmpty() && LEFT_TRAFFIC.contains(" " + country + " ");
+    }
+
+    // ---------- "Arrow to home" ----------
+
+    private boolean hasHome() {
+        return !Double.isNaN(homeLat) && !Double.isNaN(homeLon);
+    }
+
+    void setHome() {
+        Location l = heading.recent(60_000);
+        if (l == null) {
+            log("No GPS position yet, so home was not saved. Go outdoors, wait until the GPS line shows a fix, then tap Set home here again.");
+            pushUpdate(true);
+            return;
+        }
+        homeLat = l.getLatitude();
+        homeLon = l.getLongitude();
+        prefs.edit().putString("homeLat", Double.toString(homeLat)).putString("homeLon", Double.toString(homeLon)).apply();
+        log("Home saved here" + (l.hasAccuracy() ? " (accurate to about " + Math.round(l.getAccuracy()) + " m)." : "."));
+        arrowSector = -1;
+        wantScreen = true;
+        pushUpdate(true);
     }
 
     private byte[] setTimeNow() {
@@ -720,6 +930,36 @@ final class Core implements HeadingSource.Callback {
             o.put("fix", heading.fixAt > 0);
             o.put("phoneSeen", heading.phoneSeen());
             o.put("btOff", btOff);
+            o.put("pod", state == St.ON && "compass".equals(phase) ? podDesc : "");
+
+            JSONObject g = new JSONObject();
+            g.put("perm", heading.perm);
+            g.put("on", heading.locationOn);
+            g.put("age", heading.fixAt > 0 ? (now() - heading.fixAt) / 1000 : -1);
+            g.put("acc", heading.accuracy >= 0 ? Math.round(heading.accuracy) : -1);
+            g.put("used", heading.satsUsed);
+            g.put("seen", heading.satsSeen);
+            o.put("gps", g);
+
+            o.put("navAccess", navAccess);
+            o.put("navOn", navShowing());
+            o.put("nav", navActive && nav != null ? nav.describe() : "");
+            o.put("navIcon", navActive && nav != null ? (nav.icon >= 0 ? Protocol.iconName(nav.icon) : "no arrow") : "");
+            o.put("driveLeft", driveOnLeft());
+            o.put("roll", Double.isNaN(heading.roll) ? JSONObject.NULL : Math.round(heading.roll));
+            o.put("pitch", Double.isNaN(heading.pitch) ? JSONObject.NULL : Math.round(heading.pitch));
+            String homeText = "";
+            if (hasHome()) {
+                Location here = heading.recent(15000);
+                if (here != null) {
+                    float[] r = new float[1];
+                    Location.distanceBetween(here.getLatitude(), here.getLongitude(), homeLat, homeLon, r);
+                    homeText = NavParser.distText(Math.round(r[0])) + " from here";
+                } else {
+                    homeText = "set";
+                }
+            }
+            o.put("home", homeText);
             return o.toString();
         } catch (Exception e) {
             return "{}";

@@ -36,6 +36,24 @@ h2{font-size:18px;margin:0 0 4px}
 .deg{fill:#9a9fa4;font:500 16px system-ui,sans-serif;text-anchor:middle}
 .time{fill:#f4f5f6;font:600 24px system-ui,sans-serif;text-anchor:middle;font-variant-numeric:tabular-nums}
 .caption{text-align:center;color:var(--muted);font-size:14px;margin:8px 0 0}
+.caption.live{color:var(--ink);font-weight:600}
+.gps{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:center;text-align:center;color:var(--muted);font-size:14px;margin:-8px 0 16px}
+.gps.bad{color:var(--ink)}
+button.small{min-height:40px;font-size:14px;padding:0 12px}
+.status{font-size:15px;margin:8px 0 0}
+.ck-sky{fill:#3b4045}.ck-ground{fill:#1a1b1c}.ck-line{stroke:#e2e5e8;stroke-width:2}
+.ck-ladder{stroke:#c9ccd0;stroke-width:2}.ck-ladder-t{fill:#c9ccd0;font:600 11px system-ui,sans-serif;text-anchor:middle;dominant-baseline:central}
+.ck-bank{stroke:#e2e5e8;stroke-width:2}.ck-ptr{fill:#f4f5f6}
+.ck-bike{fill:none;stroke:#f4f5f6;stroke-width:6;stroke-linecap:round}
+.ck-band{fill:#0e0f10;fill-opacity:.8}
+.ck-tick{stroke:#9a9fa4;stroke-width:1.5}.ck-tick.big{stroke:#e2e5e8;stroke-width:2}
+.ck-lab{fill:#e2e5e8;font:600 13px system-ui,sans-serif;text-anchor:middle}
+.ck-box{fill:#0e0f10;stroke:#e2e5e8;stroke-width:1.5}
+.ck-hdg{fill:#f4f5f6;font:700 17px system-ui,sans-serif;text-anchor:middle;dominant-baseline:central;font-variant-numeric:tabular-nums}
+.ck-read{fill:#f4f5f6;font:600 15px system-ui,sans-serif;text-anchor:middle;paint-order:stroke;stroke:#0e0f10;stroke-width:4px;font-variant-numeric:tabular-nums}
+.dg-dir{fill:#9a9fa4;font:700 40px system-ui,sans-serif;text-anchor:middle;dominant-baseline:central}
+.dg-deg{fill:#f4f5f6;font:800 88px system-ui,sans-serif;text-anchor:middle;dominant-baseline:central;font-variant-numeric:tabular-nums;letter-spacing:-2px}
+.dg-sub{fill:#c9ccd0;font:600 24px system-ui,sans-serif;text-anchor:middle;font-variant-numeric:tabular-nums}
 .src{text-align:center;margin:4px 0 16px;font-size:15px}
 button{font:inherit;min-height:48px;padding:0 18px;border-radius:12px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer}
 button:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
@@ -85,16 +103,45 @@ pre{background:var(--panel);border:1px solid var(--line);border-radius:12px;padd
         <stop offset="0" stop-color="#3e4246"/>
         <stop offset="1" stop-color="#0e0f10"/>
       </radialGradient>
+      <clipPath id="ckClip"><circle r="148"/></clipPath>
     </defs>
-    <circle r="155" class="bezel"/>
-    <g id="card" class="card"></g>
-    <path class="lubber" d="M0,-146 L-10,-126 L10,-126 Z"/>
-    <text id="dirText" class="dir" y="-10">--</text>
-    <text id="degText" class="deg" y="40">waiting for heading</text>
-    <text id="timeText" class="time" y="88"></text>
+    <g id="styleDial">
+      <circle r="155" class="bezel"/>
+      <g id="card" class="card"></g>
+      <path class="lubber" d="M0,-146 L-10,-126 L10,-126 Z"/>
+      <text id="dirText" class="dir" y="-10">--</text>
+      <text id="degText" class="deg" y="40">waiting for heading</text>
+      <text id="timeText" class="time" y="88"></text>
+    </g>
+    <g id="styleCockpit" hidden>
+      <circle r="155" class="bezel"/>
+      <g clip-path="url(#ckClip)">
+        <g id="ckHorizon"></g>
+        <rect class="ck-band" x="-160" y="100" width="320" height="60"/>
+        <g id="ckTape"></g>
+      </g>
+      <g id="ckBankScale"></g>
+      <g id="ckBankPtr"><path class="ck-ptr" d="M0,-133 L-8,-119 L8,-119 Z"/></g>
+      <path class="ck-bike" d="M-78,0 H-30 L-14,14 M78,0 H30 L14,14"/>
+      <circle r="5" fill="#f4f5f6"/>
+      <text id="ckLean" class="ck-read" y="-92">LEAN --</text>
+      <text id="ckPitch" class="ck-read" y="56">PITCH --</text>
+      <path class="ck-ptr" d="M0,100 L-7,90 L7,90 Z"/>
+      <rect class="ck-box" x="-30" y="66" width="60" height="24" rx="4"/>
+      <text id="ckHdg" class="ck-hdg" y="78">---</text>
+    </g>
+    <g id="styleDigital" hidden>
+      <circle r="155" class="bezel"/>
+      <g id="dgNorth"><path class="ck-ptr" d="M0,-150 L-9,-132 L9,-132 Z"/><text class="ck-lab" y="-118">N</text></g>
+      <text id="dgDir" class="dg-dir" y="-72">--</text>
+      <text id="dgDeg" class="dg-deg" y="2">---</text>
+      <text id="dgSpeed" class="dg-sub" y="74"></text>
+      <text id="dgTime" class="dg-sub" y="110" style="fill:#9a9fa4"></text>
+    </g>
   </svg>
-  <p class="caption">Preview of what is sent. The Tripper draws its own 8-point compass.</p>
+  <p id="podLine" class="caption">Preview of the heading. The Tripper draws its own 8-point compass.</p>
   <p id="srcLine" class="src">Starting sensors…</p>
+  <p id="gpsRow" class="gps" hidden><span id="gpsLine"></span><button id="gpsBtn" class="small" type="button" hidden></button></p>
 
   <button id="connectBtn" class="primary">Connect to Tripper</button>
   <p id="hint" class="hint">Turn the ignition on, then tap Connect within 30 seconds and choose RE_DISP.</p>
@@ -113,8 +160,62 @@ pre{background:var(--panel);border:1px solid var(--line);border-radius:12px;padd
   <section class="panel" aria-labelledby="setH">
     <h2 id="setH">Settings</h2>
 
+    <fieldset id="podSection" hidden>
+      <legend>Tripper screen</legend>
+      <div class="seg col">
+        <label><input type="radio" name="pod" value="compass"><span>Compass (the Tripper's own 8-point compass)</span></label>
+        <label><input type="radio" name="pod" value="north"><span>Arrow to north + heading in degrees + clock</span></label>
+        <label><input type="radio" name="pod" value="home"><span>Arrow to home + distance + clock</span></label>
+      </div>
+      <p id="podNote" class="note"></p>
+      <div id="homeRow" class="row" style="margin-top:10px">
+        <button id="homeBtn" type="button">Set home here</button>
+        <span id="homeText" class="note" style="margin:0"></span>
+      </div>
+    </fieldset>
+
+    <fieldset id="navSection" hidden>
+      <legend>Google Maps directions</legend>
+      <label class="check"><input type="checkbox" id="nav"> Show Google Maps turn-by-turn on the Tripper</label>
+      <p id="navAccessText" class="status"></p>
+      <div class="row">
+        <button id="navAccessBtn" type="button" hidden>Allow notification access</button>
+        <button id="appInfoBtn" type="button" class="small" hidden>Open App info</button>
+      </div>
+      <p id="navAccessNote" class="note" hidden>Turn on Batpod in the list. If Android says "Restricted setting", tap Open App info, then the ⋮ menu (top right), then "Allow restricted settings", and try again. Batpod reads only Google Maps' navigation notification, and nothing leaves the phone.</p>
+      <p id="navNow" class="status"></p>
+      <p class="note">Start navigation in Google Maps as usual (it can stay in the background). The Tripper shows the turn arrow and distance; when the route ends it goes back to the screen chosen above. Arrows come from Maps' words, so set the phone to English for them.</p>
+      <p style="font-weight:600;margin:14px 0 8px">Bottom line during directions</p>
+      <div class="seg">
+        <label><input type="radio" name="navBottom" value="eta"><span>Arrival time</span></label>
+        <label><input type="radio" name="navBottom" value="left"><span>Time left</span></label>
+        <label><input type="radio" name="navBottom" value="dist"><span>Distance left</span></label>
+        <label><input type="radio" name="navBottom" value="clock"><span>Clock</span></label>
+      </div>
+      <p style="font-weight:600;margin:14px 0 8px">Traffic drives on the</p>
+      <div class="seg">
+        <label><input type="radio" name="drive" value="auto"><span>Auto</span></label>
+        <label><input type="radio" name="drive" value="left"><span>Left</span></label>
+        <label><input type="radio" name="drive" value="right"><span>Right</span></label>
+      </div>
+      <p id="driveNote" class="note">Sets which way roundabout and U-turn arrows go.</p>
+    </fieldset>
+
     <fieldset>
-      <legend>Time on the Tripper</legend>
+      <legend>Phone screen</legend>
+      <div class="seg">
+        <label><input type="radio" name="dial" value="dial"><span>Dial</span></label>
+        <label><input type="radio" name="dial" value="cockpit"><span>Cockpit</span></label>
+        <label><input type="radio" name="dial" value="digital"><span>Digital</span></label>
+      </div>
+      <p id="dialNote" class="note"></p>
+      <div id="levelRow" class="row" style="margin-top:10px" hidden>
+        <button id="levelBtn" type="button">Set level here</button>
+      </div>
+    </fieldset>
+
+    <fieldset>
+      <legend>Time on the Tripper (compass screen)</legend>
       <div class="seg col">
         <label><input type="radio" name="time" value="off"><span>Compass only</span></label>
         <label><input type="radio" name="time" value="under1"><span>Time under compass, try 1</span></label>

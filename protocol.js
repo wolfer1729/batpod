@@ -127,6 +127,44 @@ export function compassPacket(dirCode, night, bottom = null, b10 = 0) {
   });
 }
 
+/** Distance as the Pod wants it: up to 999 m in metres (unit 1), above that km × 10 (unit 2). */
+export function encodeDistance(meters) {
+  let v, unit;
+  if (meters <= 999) { v = meters; unit = 1; } else { v = Math.floor(meters / 100); unit = 2; }
+  v = Math.max(0, Math.min(Math.round(v), 0xffff));
+  return [(v >> 8) & 0xff, v & 0xff, unit];
+}
+
+/** Byte [6] of a navigation screen: brighter as the turn gets close, plus 1 at night. */
+export function distanceIntensity(meters, night) {
+  let v = 0;
+  if (meters >= 0) {
+    if (meters <= 10) v = 0x50;
+    else if (meters <= 20) v = 0x40;
+    else if (meters <= 45) v = 0x30;
+    else if (meters <= 70) v = 0x20;
+    else if (meters <= 95) v = 0x10;
+  }
+  return v + (night ? 1 : 0);
+}
+
+/** Navigation screen: big icon [2], distance [3-5], small next icon [7] (0xFF none), bottom line [11-13]. */
+export function navPacket(icon, distanceM, next, bottom, byte6) {
+  return packet((b) => {
+    const d = encodeDistance(Math.max(0, distanceM));
+    b[0] = 0x10;
+    b[1] = 0x11;
+    b[2] = icon;
+    [b[3], b[4], b[5]] = d;
+    b[6] = byte6;
+    b[7] = next;
+    b[8] = 0xff;
+    b[9] = 0xff;
+    b[10] = 0x41;
+    [b[11], b[12], b[13]] = bottom || [0xff, 0xff, 0xff];
+  });
+}
+
 export function toHex(bytes) {
   return Array.from(bytes, (x) => x.toString(16).padStart(2, '0').toUpperCase()).join(' ');
 }

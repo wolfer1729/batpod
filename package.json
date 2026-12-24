@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "test": "node test/protocol.test.js",
+    "test:java": "javac -encoding UTF-8 -d build/jcheck android/app/src/main/java/com/batpod/app/Protocol.java android/app/src/main/java/com/batpod/app/NavParser.java test/ProtocolCheck.java && java -cp build/jcheck com.batpod.app.ProtocolCheck",
     "icons": "node tools/make-icons.js",
     "serve": "python -m http.server 8000"
   }

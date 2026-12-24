@@ -4,10 +4,13 @@ import android.Manifest;
 import android.app.Activity;
 import android.content.ClipData;
 import android.content.ClipboardManager;
+import android.content.ComponentName;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.provider.Settings;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
@@ -161,6 +164,34 @@ public class MainActivity extends Activity implements Core.Ui {
         }
     }
 
+    private void openSettingsPage(String kind) {
+        Intent i;
+        if ("location".equals(kind)) {
+            i = new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS);
+        } else if ("notifications".equals(kind)) {
+            if (Build.VERSION.SDK_INT >= 30) {
+                i = new Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS);
+                i.putExtra(Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME,
+                        new ComponentName(this, NavListener.class).flattenToString());
+            } else {
+                i = new Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS");
+            }
+        } else {
+            i = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName()));
+        }
+        try {
+            startActivity(i);
+        } catch (Exception e) {
+            try {
+                startActivity("notifications".equals(kind)
+                        ? new Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")
+                        : new Intent(Settings.ACTION_SETTINGS));
+            } catch (Exception ignored) {
+                Core.get(this).log("Could not open Settings on this phone.");
+            }
+        }
+    }
+
     // ---------- page -> Core (called on a background thread) ----------
 
     private final class Bridge {
@@ -204,6 +235,17 @@ public class MainActivity extends Activity implements Core.Ui {
         @JavascriptInterface
         public String logHistory() {
             return Core.get(MainActivity.this).logHistory();
+        }
+
+        @JavascriptInterface
+        public void setHome() {
+            runOnUiThread(() -> Core.get(MainActivity.this).setHome());
+        }
+
+        /** kind: "app" (App info: permissions, restricted settings), "location", "notifications". */
+        @JavascriptInterface
+        public void openSettings(String kind) {
+            runOnUiThread(() -> openSettingsPage(kind));
         }
 
         @JavascriptInterface

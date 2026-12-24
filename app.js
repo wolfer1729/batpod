@@ -16,7 +16,10 @@ const PING_MS = 2000;       // keepalive after 2 s without any packet
 
 const KEY = 'tripperCompass.settings';
 const PAIRED_KEY = 'tripperCompass.paired';
-const S = { time: 'off', source: 'auto', clock: '24', night: 'auto', allDevices: false, logPackets: false };
+const S = {
+  time: 'off', source: 'auto', clock: '24', night: 'auto', allDevices: false, logPackets: false,
+  pod: 'compass', nav: true, navBottom: 'eta', drive: 'auto', dial: 'dial', levelRoll: 0, levelPitch: 0,
+};
 try { Object.assign(S, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch { /* storage unavailable */ }
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch { /* ignore */ } };
 const isPaired = () => { try { return localStorage.getItem(PAIRED_KEY) === '1'; } catch { return false; } };
@@ -30,6 +33,21 @@ const TIME_NOTES = {
   under2: 'Untested: a second way of asking for the time under the compass. If neither try works, use "Swap to clock".',
   switch: 'Shows the compass for 50 s, then the Tripper\'s own clock for about 10 s. To get its clock back, the Tripper has to drop the Bluetooth link and reconnect, so expect a short gap each minute.',
 };
+
+const POD_NOTES = {
+  compass: 'The compass picture is built into the Tripper, so its look cannot be changed. The styles below draw with the Tripper\'s turn arrows instead.',
+  north: 'A turn arrow points to north, the number is your heading in degrees (the Tripper prints "m" after it) and the bottom line is the clock.',
+  home: 'An arrow points the way to the home you saved, with the straight-line distance and the clock. Within 30 m it shows the destination flag.',
+};
+
+const DIAL_NOTES = {
+  dial: 'A classic compass card.',
+  cockpit: 'Like an aircraft instrument: lean angle and pitch above a heading tape. Mount the phone upright, stop on level ground and tap "Set level here". Lean is approximate in long turns.',
+  digital: 'Big heading, speed and clock.',
+};
+
+// Extra state that only the Android app sends.
+const N = { gps: null, pod: '', navOn: false, navAccess: false, nav: '', navIcon: '', home: '', driveLeft: false, roll: null, pitch: null };
 
 // ---------- log ----------
 
@@ -114,6 +132,74 @@ function buildDial() {
   $('card').innerHTML = parts.join('');
 }
 
+const CK_PX = 3;   // pixels per degree of pitch
+const TAPE_PX = 3; // pixels per degree of heading
+
+function buildCockpit() {
+  const h = ['<rect class="ck-sky" x="-400" y="-400" width="800" height="400"/>',
+    '<rect class="ck-ground" x="-400" y="0" width="800" height="400"/>',
+    '<line class="ck-line" x1="-400" x2="400" y1="0" y2="0"/>'];
+  for (const p of [-20, -10, 10, 20]) {
+    const y = -p * CK_PX, w = 26;
+    h.push(`<line class="ck-ladder" x1="${-w}" x2="${w}" y1="${y}" y2="${y}"/>`);
+    h.push(`<text class="ck-ladder-t" x="${w + 14}" y="${y}">${Math.abs(p)}</text>`);
+  }
+  for (const p of [-5, 5, -15, 15]) {
+    h.push(`<line class="ck-ladder" x1="-10" x2="10" y1="${-p * CK_PX}" y2="${-p * CK_PX}"/>`);
+  }
+  $('ckHorizon').innerHTML = h.join('');
+
+  const b = [];
+  for (const a of [-60, -45, -30, -20, -10, 0, 10, 20, 30, 45, 60]) {
+    const big = a % 30 === 0;
+    b.push(`<line class="ck-bank" x1="0" x2="0" y1="-148" y2="${big ? -134 : -140}" transform="rotate(${a})"/>`);
+  }
+  $('ckBankScale').innerHTML = b.join('');
+
+  const t = [];
+  const names = { 0: 'N', 90: 'E', 180: 'S', 270: 'W' };
+  for (let d = -180; d <= 540; d += 5) {
+    const x = d * TAPE_PX, big = d % 10 === 0;
+    t.push(`<line class="ck-tick${big ? ' big' : ''}" x1="${x}" x2="${x}" y1="100" y2="${big ? 112 : 106}"/>`);
+    if (d % 30 === 0) {
+      const n = ((d % 360) + 360) % 360;
+      t.push(`<text class="ck-lab" x="${x}" y="130">${names[n] || String(n / 10).padStart(2, '0')}</text>`);
+    }
+  }
+  $('ckTape').innerHTML = t.join('');
+}
+
+// Lean and pitch of a phone mounted upright, from the page's own sensor events (smooth),
+// or from the Android app's numbers when this WebView gets no sensor events.
+const ATT = { roll: null, pitch: null, at: 0 };
+function onAttitude(e) {
+  if (e.beta == null || e.gamma == null) return;
+  const r = Math.PI / 180, b = e.beta * r, g = e.gamma * r;
+  const ux = -Math.cos(b) * Math.sin(g), uy = Math.sin(b), uz = Math.cos(b) * Math.cos(g); // "up" in phone axes
+  const roll = Math.atan2(-ux, uy) / r;
+  const pitch = Math.atan2(-uz, Math.hypot(ux, uy)) / r;
+  ATT.roll = ATT.roll == null ? roll : ATT.roll + 0.25 * (((roll - ATT.roll + 540) % 360) - 180);
+  ATT.pitch = ATT.pitch == null ? pitch : ATT.pitch + 0.25 * (pitch - ATT.pitch);
+  ATT.at = Date.now();
+  if (S.dial === 'cockpit') drawSoon();
+}
+function attitude() {
+  if (ATT.roll != null && Date.now() - ATT.at < 2000) return ATT;
+  if (N.roll != null) return { roll: N.roll, pitch: N.pitch };
+  return null;
+}
+
+function applyDialStyle() {
+  for (const [id, name] of [['styleDial', 'dial'], ['styleCockpit', 'cockpit'], ['styleDigital', 'digital']]) {
+    $(id).toggleAttribute('hidden', S.dial !== name);
+  }
+  $('dialNote').textContent = DIAL_NOTES[S.dial] || '';
+  $('levelRow').hidden = S.dial !== 'cockpit';
+  window.removeEventListener('deviceorientation', onAttitude);
+  if (S.dial === 'cockpit') window.addEventListener('deviceorientation', onAttitude);
+  drawSoon();
+}
+
 let drawQueued = false;
 function drawSoon() {
   if (drawQueued) return;
@@ -127,6 +213,36 @@ function fmtTime(d) {
   return `${String(d.getHours()).padStart(2, '0')}:${m}`;
 }
 
+const signed = (v) => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v);
+
+function drawCockpit() {
+  if (S.dial !== 'cockpit') return;
+  const deg = H.deg != null ? ((H.deg % 360) + 360) % 360 : null;
+  $('ckTape').setAttribute('transform', `translate(${deg != null ? -deg * TAPE_PX : 0},0)`);
+  $('ckHdg').textContent = deg != null ? String(Math.round(deg) % 360).padStart(3, '0') : '---';
+  const a = attitude();
+  if (!a) {
+    $('ckLean').textContent = 'LEAN --';
+    $('ckPitch').textContent = 'PITCH --';
+    return;
+  }
+  const roll = a.roll - S.levelRoll, pitch = Math.max(-40, Math.min(40, a.pitch - S.levelPitch));
+  $('ckHorizon').setAttribute('transform', `rotate(${-roll}) translate(0,${pitch * CK_PX})`);
+  $('ckBankPtr').setAttribute('transform', `rotate(${-roll})`);
+  const lean = Math.round(Math.abs(roll));
+  $('ckLean').textContent = lean === 0 ? 'LEAN 0°' : `LEAN ${lean}° ${roll > 0 ? 'R' : 'L'}`;
+  $('ckPitch').textContent = `PITCH ${signed(Math.round(pitch))}°`;
+}
+
+function drawDigital() {
+  if (S.dial !== 'digital') return;
+  $('dgDir').textContent = H.sector >= 0 ? P.DIRECTIONS[H.sector].name : '--';
+  $('dgDeg').textContent = H.deg != null ? `${Math.round(H.deg) % 360}°` : '---';
+  $('dgNorth').setAttribute('transform', `rotate(${H.deg != null ? -H.deg : 0})`);
+  $('dgSpeed').textContent = H.speed != null && H.speed >= 0 ? `${Math.round(H.speed * 3.6)} km/h` : '';
+  $('dgTime').textContent = fmtTime(new Date());
+}
+
 function draw() {
   if (H.deg != null) {
     // Turn the card the short way round so it never spins through 360°.
@@ -138,8 +254,10 @@ function draw() {
   $('degText').textContent = H.deg != null
     ? `${Math.round(H.deg)}°${H.src ? (H.src === 'gps' ? ' · GPS' : ' · phone compass') : ' · last known'}`
     : 'waiting for heading';
-  const showTime = S.time !== 'off';
+  const showTime = S.time !== 'off' || S.pod !== 'compass';
   $('timeText').textContent = showTime ? fmtTime(new Date()) : '';
+  drawCockpit();
+  drawDigital();
   $('timeText').style.opacity = L.phase === 'clock' ? '1' : (S.time === 'switch' ? '0.35' : '1');
 
   let src;
@@ -173,7 +291,9 @@ function setState(s) {
   L.state = s;
   const [text, cls] = STATUS[s] || STATUS.idle;
   const pill = $('status');
-  pill.textContent = s === 'on' ? (L.phase === 'compass' ? (H.sector >= 0 ? 'Showing compass' : 'Connected · waiting for heading') : 'Showing clock') : text;
+  const showing = N.navOn ? 'Showing directions'
+    : ({ north: 'Showing north arrow', home: 'Showing home arrow' }[S.pod] || 'Showing compass');
+  pill.textContent = s === 'on' ? (L.phase === 'compass' ? (H.sector >= 0 || N.navOn ? showing : 'Connected · waiting for heading') : 'Showing clock') : text;
   pill.className = 'pill ' + cls;
   const btn = $('connectBtn');
   btn.disabled = s === 'connecting' || s === 'stopping' || !supportOk;
@@ -505,7 +625,7 @@ async function checkSupport() {
 }
 
 function bindSettings() {
-  for (const name of ['time', 'source', 'clock', 'night']) {
+  for (const name of ['time', 'source', 'clock', 'night', 'pod', 'navBottom', 'drive', 'dial']) {
     for (const r of document.querySelectorAll(`input[name="${name}"]`)) {
       r.checked = r.value === S[name];
       r.addEventListener('change', () => {
@@ -516,7 +636,7 @@ function bindSettings() {
       });
     }
   }
-  for (const id of ['allDevices', 'logPackets']) {
+  for (const id of ['allDevices', 'logPackets', 'nav']) {
     const c = $(id);
     c.checked = !!S[id];
     c.addEventListener('change', () => {
@@ -526,9 +646,17 @@ function bindSettings() {
     });
   }
   $('timeNote').textContent = TIME_NOTES[S.time] || '';
+  $('podNote').textContent = POD_NOTES[S.pod] || '';
+  $('homeRow').hidden = S.pod !== 'home';
 }
 
 function onSettingChange(name) {
+  if (name === 'pod') {
+    $('podNote').textContent = POD_NOTES[S.pod] || '';
+    $('homeRow').hidden = S.pod !== 'home';
+    setState(L.state);
+  }
+  if (name === 'dial') applyDialStyle();
   if (name === 'time') {
     $('timeNote').textContent = TIME_NOTES[S.time] || '';
     L.phaseUntil = Date.now() + COMPASS_MS;
@@ -580,6 +708,20 @@ $('repairBtn').addEventListener('click', async () => {
   }
 });
 
+$('homeBtn').addEventListener('click', () => { if (NATIVE) NATIVE.setHome(); });
+$('gpsBtn').addEventListener('click', () => { if (NATIVE) NATIVE.openSettings($('gpsBtn').dataset.kind || 'app'); });
+$('navAccessBtn').addEventListener('click', () => { if (NATIVE) NATIVE.openSettings('notifications'); });
+$('appInfoBtn').addEventListener('click', () => { if (NATIVE) NATIVE.openSettings('app'); });
+$('levelBtn').addEventListener('click', () => {
+  const a = attitude();
+  if (!a) { log('No tilt reading yet from this phone.'); return; }
+  S.levelRoll = Math.round(a.roll * 10) / 10;
+  S.levelPitch = Math.round(a.pitch * 10) / 10;
+  save();
+  log(`Level set (mount tilted ${signed(Math.round(S.levelPitch))}° back/forward, ${signed(Math.round(S.levelRoll))}° sideways).`);
+  drawSoon();
+});
+
 $('copyLog').addEventListener('click', async () => {
   try {
     if (NATIVE) NATIVE.copyText(logLines.join('\n'));
@@ -605,19 +747,75 @@ function applyNative(u) {
   H.phone = u.phoneSeen ? 1 : null;
   H.sector = u.sector;
   L.phase = u.phase;
+  Object.assign(N, {
+    gps: u.gps || null, pod: u.pod || '', navOn: !!u.navOn, navAccess: !!u.navAccess, nav: u.nav || '',
+    navIcon: u.navIcon || '', home: u.home || '', driveLeft: !!u.driveLeft,
+    roll: u.roll ?? null, pitch: u.pitch ?? null,
+  });
+  showNativeExtras();
   setState(u.state);
   if (u.btOff && u.state === 'idle') showWarn('Bluetooth is off. Turn it on, then tap Connect.');
   else hideWarn();
   drawSoon();
 }
 
+function gpsStatus(g) {
+  if (!g) return ['', null];
+  if (g.perm === 'none') return ['GPS: Batpod is not allowed to use location.', 'Allow location'];
+  if (g.perm === 'approx') return ['GPS: Batpod only has approximate location, which never uses GPS. In Permissions > Location, turn on "Use precise location".', 'Fix in Settings'];
+  if (!g.on) return ['GPS: location is switched off on this phone.', 'Turn on location'];
+  if (g.age < 0 || g.age > 5) {
+    const sats = g.seen > 0 ? ` ${Math.max(g.used, 0)} of ${g.seen} satellites in use.` : '';
+    const last = g.age > 5 ? ` (last fix ${g.age < 120 ? g.age + ' s' : Math.round(g.age / 60) + ' min'} ago)` : '';
+    return [`GPS: searching${last}…${sats} Needs open sky: it rarely works indoors.`, null];
+  }
+  const kmh = H.speed != null && H.speed >= 0 ? Math.round(H.speed * 3.6) : null;
+  let t = `GPS: fix, accurate to ${g.acc >= 0 ? g.acc : '?'} m`;
+  if (g.used > 0) t += ` · ${g.used} satellites`;
+  if (kmh != null) t += ` · ${kmh} km/h`;
+  if (kmh == null || kmh < 7) t += ' · the GPS course starts above 7 km/h';
+  return [t, null];
+}
+
+function showNativeExtras() {
+  const [gText, gBtn] = gpsStatus(N.gps);
+  $('gpsRow').hidden = !gText;
+  $('gpsRow').classList.toggle('bad', !!gBtn);
+  $('gpsLine').textContent = gText;
+  $('gpsBtn').hidden = !gBtn;
+  if (gBtn) {
+    $('gpsBtn').textContent = gBtn;
+    $('gpsBtn').dataset.kind = gBtn === 'Turn on location' ? 'location' : 'app';
+  }
+
+  const pl = $('podLine');
+  pl.textContent = N.pod ? 'On the Tripper: ' + N.pod : 'Preview of the heading. The Tripper draws its own pictures.';
+  pl.classList.toggle('live', !!N.pod);
+
+  $('navAccessText').textContent = N.navAccess
+    ? 'Notification access: allowed.'
+    : 'Notification access: not allowed yet. Batpod needs it to see Google Maps\' directions.';
+  $('navAccessBtn').hidden = N.navAccess;
+  $('appInfoBtn').hidden = N.navAccess;
+  $('navAccessNote').hidden = N.navAccess;
+  $('navNow').textContent = !S.nav ? 'Off.'
+    : N.nav ? `Google Maps now: ${N.nav} → Tripper arrow: ${N.navIcon}`
+      : N.navAccess ? 'No Google Maps navigation running right now.' : '';
+  $('driveNote').textContent = `Sets which way roundabout and U-turn arrows go. Auto picks ${N.driveLeft ? 'left' : 'right'}-hand traffic from the phone's country.`;
+  $('homeText').textContent = N.home ? (N.home === 'set' ? 'Home is saved.' : `Home is ${N.home}.`) : 'No home saved yet.';
+}
+
 buildDial();
+buildCockpit();
 bindSettings();
+applyDialStyle();
 setState('idle');
 setInterval(drawSoon, 15000); // keep the preview clock current
 
 if (NATIVE) {
   $('allDevicesRow').hidden = true;
+  $('podSection').hidden = false;
+  $('navSection').hidden = false;
   window.batpodLog = (line) => log(line, true);
   window.batpodUpdate = applyNative;
   try { JSON.parse(NATIVE.logHistory()).forEach((line) => log(line, true)); } catch { /* none yet */ }

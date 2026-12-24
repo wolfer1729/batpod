@@ -51,8 +51,24 @@ eq('compass + time bytes', P.toHex(t.slice(0, 18)), '10 11 41 00 00 00 00 FF 00 
 eq('bottom clock 12h PM', P.clockBottomBytes(13, 7, true).join(), [0x81, 7, 0].join());
 eq('bottom clock 12h AM', P.clockBottomBytes(9, 30, true).join(), [0x49, 30, 0].join());
 
+// Navigation screen (real packets from a wazetripper ride log)
+eq('distance 0', P.encodeDistance(0).join(), '0,0,1');
+eq('distance 999 m', P.encodeDistance(999).join(), [3, 0xe7, 1].join());
+eq('distance 1000 -> 1.0 km', P.encodeDistance(1000).join(), [0, 10, 2].join());
+eq('distance 2942 -> 2.9 km', P.encodeDistance(2942).join(), [0, 0x1d, 2].join());
+eq('distance capped', P.encodeDistance(99999999).join(), [0xff, 0xff, 2].join());
+const tot = [0x00, 0x19, 0x02];
+eq('nav left 167 m night', P.toHex(P.navPacket(0x14, 167, 0xff, tot, 0x01)), '10 11 14 00 A7 01 01 FF FF FF 41 00 19 02 00 00 00 00 19 1A');
+eq('nav left 0 m', P.toHex(P.navPacket(0x14, 0, 0xff, tot, 0x01)), '10 11 14 00 00 01 01 FF FF FF 41 00 19 02 00 00 00 00 A3 AD');
+eq('nav time left 8 min', P.toHex(P.navPacket(0x14, 166, 0xff, [0, 8, 0], 0x01)), '10 11 14 00 A6 01 01 FF FF FF 41 00 08 00 00 00 00 00 79 DC');
+eq('nav arrival 24h 17:28', P.toHex(P.navPacket(0x00, 68, 0xff, P.clockBottomBytes(17, 28, false), 0x21)), '10 11 00 00 44 01 21 FF FF FF 41 11 1C 00 00 00 00 00 30 57');
+eq('nav arrival 12h 5:28 PM', P.toHex(P.navPacket(0x00, 68, 0xff, P.clockBottomBytes(17, 28, true), 0x21)), '10 11 00 00 44 01 21 FF FF FF 41 85 1C 00 00 00 00 00 6D 13');
+eq('intensity 68 m night', P.distanceIntensity(68, true), 0x21);
+eq('intensity far day', P.distanceIntensity(500, false), 0);
+eq('intensity 8 m', P.distanceIntensity(8, false), 0x50);
+
 // Sectors
-const dir = (b) => P.DIRECTIONS[P.sectorOf(b)].name;
+const dir =(b) => P.DIRECTIONS[P.sectorOf(b)].name;
 for (const [b, n] of [[141, 'SE'], [235, 'SW'], [51, 'NE'], [10, 'N'], [22.4, 'N'], [22.6, 'NE'],
   [359.9, 'N'], [90, 'E'], [180, 'S'], [270, 'W'], [315, 'NW'], [-10, 'N'], [370, 'N']]) {
   eq(`heading ${b} -> ${n}`, dir(b), n);

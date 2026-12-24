@@ -1,5 +1,5 @@
 // Keeps the app working with no mobile data once it has been opened one time.
-const CACHE = 'batpod-v2';
+const CACHE = 'batpod-v3';
 const FILES = ['./', 'index.html', 'app.js', 'protocol.js', 'heading.js', 'manifest.webmanifest',
   'icons/bat-192.png', 'icons/bat-512.png'];
 
