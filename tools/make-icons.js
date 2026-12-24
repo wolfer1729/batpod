@@ -118,5 +118,5 @@ function icon(size) {
 
 const out = new URL('../icons/', import.meta.url);
 fs.mkdirSync(out, { recursive: true });
-for (const size of [192, 512]) fs.writeFileSync(new URL(`icon-${size}.png`, out), icon(size));
-console.log('Wrote icons/icon-192.png and icons/icon-512.png');
+for (const size of [192, 512]) fs.writeFileSync(new URL(`bat-${size}.png`, out), icon(size));
+console.log('Wrote icons/bat-192.png and icons/bat-512.png');

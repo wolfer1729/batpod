@@ -1,7 +1,7 @@
 // Keeps the app working with no mobile data once it has been opened one time.
-const CACHE = 'batpod-v1';
+const CACHE = 'batpod-v2';
 const FILES = ['./', 'index.html', 'app.js', 'protocol.js', 'heading.js', 'manifest.webmanifest',
-  'icons/icon-192.png', 'icons/icon-512.png'];
+  'icons/bat-192.png', 'icons/bat-512.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));
