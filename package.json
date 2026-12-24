@@ -1,0 +1,10 @@
+{
+  "name": "batpod",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node test/protocol.test.js",
+    "icons": "node tools/make-icons.js",
+    "serve": "python -m http.server 8000"
+  }
+}
